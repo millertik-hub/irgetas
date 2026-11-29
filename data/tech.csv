@@ -1,0 +1,17 @@
+
+technology,characteristic,value,source
+gasblock,heat_insulation,, 
+gasblock,service_life,,
+gasblock,seismic_resistance,,
+gasblock,advantages,,
+gasblock,disadvantages,,
+brick,heat_insulation,,
+brick,service_life,,
+brick,seismic_resistance,,
+brick,advantages,,
+brick,disadvantages,,
+frame,heat_insulation,,
+frame,service_life,,
+frame,seismic_resistance,,
+frame,advantages,,
+frame,disadvantages,,
