@@ -1,0 +1,11 @@
+
+technology,stage,item_id,basis,qty_per_unit,source
+gasblock,foundation,GB004,floor_area,,
+gasblock,walls,GB001,wall_area,,
+gasblock,walls,GB002,wall_area,,
+gasblock,roof,GB008,roof_area,,
+gasblock,walls,WORK003,wall_area,,
+brick,foundation,KR001,floor_area,,
+brick,walls,KR002,wall_area,,
+frame,foundation,KF001,floor_area,,
+frame,walls,KF002,wall_area,,
