@@ -97,9 +97,6 @@ if "params" in st.session_state:
     wishes_v = st.text_input("Пожелания", value=p["wishes"] or "", key=f"wishes_{v}")
 
     ready = bool(city_v.strip()) and area_v is not None and floors_v is not None and budget_v is not None and budget_v > 0
-    if not ready:
-        st.warning("Заполните все поля с ⚠️, чтобы продолжить.")
-
     if st.button("Рассчитать", disabled=not ready):
         st.session_state["calc_done"] = True
 
