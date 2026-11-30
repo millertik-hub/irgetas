@@ -77,30 +77,36 @@ def _no_retry(e: Exception) -> bool:
 
 
 def _fill_missing(text: str, p: dict) -> dict:
-    """Если модель вернула null, но параметр явно назван в тексте, берём его оттуда.
+    """Если модель вернула null, но параметр однозначно назван в тексте, берём его оттуда.
 
-    Площадь, названная рядом со словом «дом», считается общей площадью дома.
+    Двусмысленные случаи (площадь «на этаже», диапазоны, участок, другая валюта,
+    противоречия) не трогаем: их разбирает модель по правилам промпта.
     """
     t = text.lower().replace("ё", "е")
     out = dict(p)
+    has_range = bool(re.search(r"\d\s*[–—-]\s*\d|\bот\s+\d+\s+до\s+\d+", t))
 
     if out["area"] is None:
+        ambiguous = has_range or re.search(
+            r"на\s+(?:каждом\s+)?этаж|кажд\w+\s+этаж|\bпо\s+\d+\s*(?:м|кв)|сотк|участ", t
+        )
         m = re.search(r"(\d{2,4}(?:[.,]\d+)?)\s*(?:м\s*²|м\s*2|м\^2|кв\.?\s*м|квадрат\w*|кв\b)", t)
-        if m:
+        if m and not ambiguous:
             out["area"] = float(m.group(1).replace(",", "."))
 
     if out["floors"] is None:
-        words = {"одноэтажн": 1, "двухэтажн": 2, "двух этажн": 2, "трехэтажн": 3, "трех этажн": 3}
+        found = set()
+        words = {"одноэтажн": 1, "один этаж": 1, "двухэтажн": 2, "двух этажн": 2, "два этаж": 2,
+                 "трехэтажн": 3, "трех этажн": 3, "три этаж": 3}
         for word, n in words.items():
             if word in t:
-                out["floors"] = n
-                break
-        else:
-            m = re.search(r"(\d)[\s-]*этаж", t)
-            if m:
-                out["floors"] = int(m.group(1))
+                found.add(n)
+        for m in re.finditer(r"(\d)[\s-]*этаж", t):
+            found.add(int(m.group(1)))
+        if len(found) == 1:  # если два разных числа, это противоречие
+            out["floors"] = found.pop()
 
-    if out["budget_kzt"] is None:
+    if out["budget_kzt"] is None and not has_range and not re.search(r"\$|долл|руб|евро|usd|eur|₽|€", t):
         m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:млн|миллион\w*)", t)
         if m:
             out["budget_kzt"] = float(m.group(1).replace(",", ".")) * 1_000_000
@@ -139,7 +145,7 @@ def _number(value):
 
 
 def _normalize(data: dict) -> dict:
-    area = _number(data.get("area"))
+    area = _number(data.get("area_m2", data.get("area")))
     floors = _number(data.get("floors"))
     budget = _number(data.get("budget_kzt"))
     city = data.get("city")
