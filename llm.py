@@ -76,6 +76,44 @@ def _no_retry(e: Exception) -> bool:
     return getattr(e, "code", None) in (401, 403, 429) or "resource_exhausted" in str(e).lower()
 
 
+def _fill_missing(text: str, p: dict) -> dict:
+    """Если модель вернула null, но параметр явно назван в тексте, берём его оттуда.
+
+    Площадь, названная рядом со словом «дом», считается общей площадью дома.
+    """
+    t = text.lower().replace("ё", "е")
+    out = dict(p)
+
+    if out["area"] is None:
+        m = re.search(r"(\d{2,4}(?:[.,]\d+)?)\s*(?:м\s*²|м\s*2|м\^2|кв\.?\s*м|квадрат\w*|кв\b)", t)
+        if m:
+            out["area"] = float(m.group(1).replace(",", "."))
+
+    if out["floors"] is None:
+        words = {"одноэтажн": 1, "двухэтажн": 2, "двух этажн": 2, "трехэтажн": 3, "трех этажн": 3}
+        for word, n in words.items():
+            if word in t:
+                out["floors"] = n
+                break
+        else:
+            m = re.search(r"(\d)[\s-]*этаж", t)
+            if m:
+                out["floors"] = int(m.group(1))
+
+    if out["budget_kzt"] is None:
+        m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:млн|миллион\w*)", t)
+        if m:
+            out["budget_kzt"] = float(m.group(1).replace(",", ".")) * 1_000_000
+        else:
+            m = re.search(r"(\d[\d\s]{5,}\d)\s*(?:тг|тенге|₸)", t)
+            if m:
+                out["budget_kzt"] = float(re.sub(r"\s", "", m.group(1)))
+
+    if out["city"] is None and ("алматы" in t or "алма-ат" in t):
+        out["city"] = "Алматы"
+    return out
+
+
 def _clean(raw: str) -> str:
     """Убирает ```json ... ``` и всё лишнее вокруг JSON."""
     text = raw.strip()
@@ -149,7 +187,7 @@ def _extract_cached(text: str) -> dict:
             data = json.loads(_clean(raw))
             if not isinstance(data, dict):
                 raise ValueError
-            return _normalize(data)
+            return _fill_missing(text, _normalize(data))
         except ValueError:
             last_problem = "ИИ вернул ответ в неверном формате"
 
