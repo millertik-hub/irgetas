@@ -6,6 +6,7 @@
 import streamlit as st
 
 import texts
+from fmt import date_ru
 from style import card, note
 
 
@@ -13,7 +14,7 @@ def show_screen_5(params, totals, table, explanation, price_date):
     st.subheader(f"5. {texts.S5_TITLE}")
 
     with card("pdf_card"):
-        note(texts.S5_DISCLAIMER.format(date=price_date or texts.S5_NO_DATE))
+        note(texts.S5_DISCLAIMER.format(date=date_ru(price_date) if price_date else texts.S5_NO_DATE))
 
         try:
             from report import build_pdf  # импорт здесь: сбой PDF не ломает шаги 1–4
