@@ -12,7 +12,7 @@ build_pdf(params, totals, table, explanation, price_date) -> bytes
 """
 import io
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -26,6 +26,8 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 import texts
+from calc import stage_comparison
+from fmt import date_ru
 
 BASE_DIR = Path(__file__).parent
 FONT_DIRS = [BASE_DIR / "fonts", BASE_DIR, Path("/usr/share/fonts/truetype/dejavu")]
@@ -49,6 +51,9 @@ L = {
 }
 
 _FONTS = {}
+
+NB = "\u00a0"  # неразрывный пробел, как в fmt.py: сумма не разрывается по частям
+KZ_TZ = timezone(timedelta(hours=5))  # время Казахстана: сервер Streamlit работает по UTC
 
 
 def _find(name):
@@ -99,12 +104,16 @@ def _styles():
 # ---------------------------------------------------------------- форматирование
 
 def _n(x):
-    """12345678 -> '12 345 678'."""
-    return f"{int(round(float(x))):,}".replace(",", " ")
+    """12345678 -> '12 345 678' (как на сайте)."""
+    return f"{int(round(float(x))):,}".replace(",", NB)
 
 
 def _rng(lo, hi, cur):
-    return f"от {_n(lo)}<br/>до {_n(hi)} {cur}"
+    """Как money_range на сайте: '14 700 000 – 16 400 000 ₸'; одна сумма, если границы совпадают.
+    После тире обычный пробел: в узкой ячейке диапазон может перенестись на вторую строку."""
+    if round(float(lo)) == round(float(hi)):
+        return f"{_n(lo)}{NB}{cur}"
+    return f"{_n(lo)}{NB}– {_n(hi)}{NB}{cur}"
 
 
 def _inline(s):
@@ -175,7 +184,7 @@ def build_pdf(params, totals, table, explanation, price_date):
     story = []
 
     story.append(Paragraph(escape(texts.PDF_TITLE), S["title"]))
-    story.append(Paragraph(escape(texts.PDF_DATE.format(date=datetime.now().strftime("%d.%m.%Y"))), S["meta"]))
+    story.append(Paragraph(escape(texts.PDF_DATE.format(date=date_ru(datetime.now(KZ_TZ).strftime("%Y-%m-%d")))), S["meta"]))
 
     # --- параметры дома
     story.append(Paragraph(escape(texts.PDF_SEC_PARAMS), S["h2"]))
@@ -184,7 +193,7 @@ def build_pdf(params, totals, table, explanation, price_date):
         (L["area"], f"{float(params['area']):g} м²"),
         (L["floors"], str(params["floors"])),
         (L["city"], params.get("city") or "—"),
-        (L["budget"], f"{_n(budget)} {cur}" if budget else "—"),
+        (L["budget"], f"{_n(budget)}{NB}{cur}" if budget else "—"),
         (L["deadline"], params.get("deadline") or "—"),
         (L["wishes"], params.get("wishes") or "—"),
     ]
@@ -203,7 +212,7 @@ def build_pdf(params, totals, table, explanation, price_date):
             if pd.notna(pack_hi) and round(pack_hi) != round(pack_lo):
                 pack = _rng(pack_lo, pack_hi, cur)
             else:
-                pack = f"{_n(pack_lo)} {cur}"
+                pack = f"{_n(pack_lo)}{NB}{cur}"
         else:
             pack = "—"
         data.append([
@@ -215,27 +224,23 @@ def build_pdf(params, totals, table, explanation, price_date):
         ])
     story.append(_table(data, [32 * mm, 48 * mm, 58 * mm, width - 138 * mm]))
 
-    # --- смета по этапам
+    # --- смета по этапам: та же таблица, что на сайте (порядок этапов, суммы и итог из calc.py)
     story.append(Paragraph(escape(L["sec_stages"]), S["h2"]))
-    techs = list(totals["технология"])
-    stages = list(dict.fromkeys(table["этап"]))
-    sums = table.groupby(["этап", "технология"])[["от, ₸", "до, ₸"]].sum()
+    comp = stage_comparison(table)
+    techs = [c for c in comp.columns if c != "Этап"]
     col = min(42 * mm, (width - 50 * mm) / max(len(techs), 1))
+
+    def cell(text, style, bold=False):
+        s = escape(str(text).replace("₸", cur)).replace(f"{NB}–{NB}", f"{NB}– ")
+        return Paragraph(f"<b>{s}</b>" if bold else s, S[style])
+
     data = [[Paragraph(escape(L["stage"]), S["cellcb"])] +
             [Paragraph(escape(str(t)), S["cellcb"]) for t in techs]]
-    for st_name in stages:
-        name = str(st_name)
-        row = [Paragraph(escape(name[:1].upper() + name[1:]), S["cellc"])]
-        for t in techs:
-            if (st_name, t) in sums.index:
-                v = sums.loc[(st_name, t)]
-                row.append(Paragraph(_rng(v["от, ₸"], v["до, ₸"], cur), S["cellc"]))
-            else:
-                row.append(Paragraph("—", S["cellc"]))
-        data.append(row)
-    data.append([Paragraph(escape(L["total"]), S["cellcb"])] +
-                [Paragraph(f"<b>{_rng(r['от, ₸'], r['до, ₸'], cur)}</b>", S["cellc"])
-                 for _, r in totals.iterrows()])
+    last = len(comp) - 1
+    for i, (_, r) in enumerate(comp.iterrows()):
+        total_row = i == last
+        data.append([cell(r["Этап"], "cellcb" if total_row else "cellc")] +
+                    [cell(r[t], "cellc", bold=total_row) for t in techs])
     story.append(_table(data, [width - col * len(techs)] + [col] * len(techs), bold_last=True, pad=2))
     story.append(Paragraph(escape(L["partial"]), S["small"]))
 
@@ -245,7 +250,7 @@ def build_pdf(params, totals, table, explanation, price_date):
 
     # --- пометка
     story.append(Spacer(1, 8))
-    date = price_date or texts.S5_NO_DATE
+    date = date_ru(price_date) if price_date else texts.S5_NO_DATE
     story.append(Paragraph(escape(texts.PDF_NOTE.format(date=date)), S["small"]))
 
     def footer(canvas, doc):
