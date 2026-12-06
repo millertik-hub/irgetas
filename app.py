@@ -213,20 +213,12 @@ if "params" in st.session_state:
                 st.markdown(st.session_state["explain_text"])
             st.caption("Рекомендация подготовлена ИИ по данным расчёта и таблиц проекта. Это не окончательная стоимость строительства.")
 
-        st.markdown("**Смета по этапам и источники цен**")
+        st.markdown("**Позиции, поставщики и источники цен**")
         for _, t in totals.iterrows():
             tech = t["технология"]
             sub = table[table["технология"] == tech]
             offs = offers_for_items(sub["item_id"].unique(), tech)
-            with st.expander(f"Смета по этапам: {tech}"):
-                stage_rows = [
-                    {"Этап": stage[:1].upper() + stage[1:], "Стоимость": money_range(g["от, ₸"].sum(), g["до, ₸"].sum())}
-                    for stage, g in sub.groupby("этап", sort=False)
-                ]
-                stage_rows.append({"Этап": "Итого по учтённым позициям", "Стоимость": money_range(sub["от, ₸"].sum(), sub["до, ₸"].sum())})
-                st.dataframe(stage_rows, hide_index=True)
-
-                st.markdown("**Позиции, поставщики и источники цен**")
+            with st.expander(f"Позиции: {tech}"):
                 rows = []
                 for _, r in sub.iterrows():
                     price = money_range(r["цена от"], r["цена до"]) if has(r["цена от"]) and has(r["цена до"]) else "—"
