@@ -3,6 +3,7 @@
 Тёмный «голографический» стиль, как интерфейс на экране диспетчерской стройки:
   * фон на весь экран: тёмно-синий, сетка, перспективный «пол», каркасные небоскрёбы
     по бокам, объёмные кварталы внизу, радар и строки кода по углам;
+  * центральная часть растянута почти на весь экран, панели полупрозрачные, сквозь них виден фон;
   * шапка и форма: тёмные панели с неоновой голубой рамкой и уголками;
   * поля ввода с голубой (левая колонка) и оранжевой (правая колонка) подсветкой;
   * главная кнопка оранжевая с уголками и штриховкой, на кнопках иконки.
@@ -234,14 +235,14 @@ def _radar():
               "<circle cx='112' cy='196' r='2.5' fill='#F97316' stroke='none'/>",
               "<path d='M290 40H360M290 56H340M290 72H352' stroke-opacity='.5'/>"]
     return (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 370 300' fill='none' stroke='{CYAN}' "
-            f"stroke-width='1' opacity='.5'>{''.join(parts)}</svg>")
+            f"stroke-width='1' opacity='.38'>{''.join(parts)}</svg>")
 
 
 def _code():
     rows = ["0101 1100 0011 1010  SYS.IRGETAS v1.0", "CALC.SMETA  >> 3 TECH  // OK", "AREA 080..200 M2  FLOOR 1",
             "PRICE.DB  119 ROWS  2026-11-29", "1010 0110 1101 0001  AI.PARSE  OK", "BUDGET.CHECK  >> RUN"]
     t = "".join(f"<text x='0' y='{14 + i * 18}'>{escape(r)}</text>" for i, r in enumerate(rows))
-    return (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 340 120' fill='{CYAN}' opacity='.32' "
+    return (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 340 120' fill='{CYAN}' opacity='.2' "
             f"font-family='monospace' font-size='11' letter-spacing='1'>{t}</svg>")
 
 
@@ -312,8 +313,9 @@ CSS = """
     --irg-orange: #F97316;
     --irg-ink: #E3F2FF;
     --irg-muted: #8FA8C6;
-    --irg-panel: rgba(9, 23, 40, .86);
-    --irg-field: rgba(6, 18, 33, .92);
+    --irg-panel: rgba(9, 23, 40, .48);      /* панели полупрозрачные: виден фон */
+    --irg-panel-2: rgba(14, 42, 70, .5);
+    --irg-field: rgba(6, 18, 33, .6);
     --irg-line: rgba(34, 211, 238, .55);
     --irg-glow: 0 0 0 1px rgba(34, 211, 238, .12), 0 0 22px rgba(34, 211, 238, .28), inset 0 0 26px rgba(34, 211, 238, .08);
     --irg-head: 'Exo 2', 'Onest', system-ui, sans-serif;
@@ -348,7 +350,7 @@ CSS = """
     background-size: 340px auto, 300px auto, 120px auto, 36px auto, 360px auto, 360px auto,
         560px auto, 560px auto, 100% 200px, 64px 64px, 64px 64px, auto, auto;
     background-position:
-        left 3% top 40px, right 3% top 40px, right 14% top 46%, left calc(50% - 420px) top 34%,
+        left 3% top 40px, right 3% top 40px, right 14% top 46%, left 1% top 30%,
         left 0 bottom 0, right 0 bottom 0,
         left -40px bottom 120px, right -40px bottom 120px, center bottom,
         0 0, 0 0, 0 0, 0 0;
@@ -367,6 +369,20 @@ CSS = """
 header[data-testid="stHeader"],
 [data-testid="stAppViewContainer"], [data-testid="stMain"], .stMain { background: transparent; }
 
+/* центральная часть растянута почти на весь экран, по краям виден фон */
+.stApp [data-testid="stMainBlockContainer"], .stApp .block-container {
+    max-width: min(94vw, 2200px) !important;
+    padding-left: 2rem !important;
+    padding-right: 2rem !important;
+}
+@media (max-width: 640px) {
+    .stApp [data-testid="stMainBlockContainer"], .stApp .block-container {
+        max-width: 100% !important;
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
+    }
+}
+
 /* ---------- шапка: тёмная панель с неоновой рамкой, голограммой и уголками ---------- */
 div[data-testid="stHeading"]:has(h1) {
     position: relative;
@@ -379,7 +395,7 @@ div[data-testid="stHeading"]:has(h1) {
     border-radius: 14px;
     background:
         __HOLO__ right 22px center / auto 92% no-repeat,
-        linear-gradient(160deg, rgba(14, 42, 70, .94), rgba(6, 18, 33, .94));
+        linear-gradient(160deg, var(--irg-panel-2), rgba(6, 18, 33, .42));
     box-shadow: var(--irg-glow);
 }
 div[data-testid="stHeading"]:has(h1)::before {
@@ -445,7 +461,6 @@ div[data-testid="stForm"] {
         repeating-linear-gradient(115deg, rgba(34, 211, 238, .9) 0 5px, transparent 5px 9px) right 30px top 18px / 92px 10px no-repeat,
         var(--irg-panel);
     box-shadow: var(--irg-glow);
-    backdrop-filter: blur(3px);
 }
 div[data-testid="stForm"]::before {  /* светящийся выступ по центру сверху */
     content: "";
@@ -574,7 +589,7 @@ div[data-testid="stForm"]::before {  /* светящийся выступ по �
 }
 .stApp [class*="st-key-pdf_card"] [data-testid="stButton"] button {
     border: 1.5px solid rgba(34, 211, 238, .5);
-    background: rgba(6, 18, 33, .8);
+    background: rgba(6, 18, 33, .45);
     box-shadow: none;
 }
 .stApp [class*="st-key-pdf_card"] [data-testid="stButton"] button p { text-shadow: none; }
@@ -681,13 +696,13 @@ div[data-testid="stExpander"] summary:hover { background: rgba(34, 211, 238, .08
     border-radius: 14px;
     background:
         __SMALL_HOLO__ right 16px bottom 10px / 96px no-repeat,
-        linear-gradient(160deg, rgba(14, 42, 70, .9), rgba(6, 18, 33, .9));
+        linear-gradient(160deg, var(--irg-panel-2), rgba(6, 18, 33, .42));
     box-shadow: var(--irg-glow);
 }
 
 /* пометка «оценка ориентировочная» */
 .irg-note {
-    background: rgba(6, 18, 33, .85);
+    background: rgba(6, 18, 33, .5);
     border: 1px solid rgba(34, 211, 238, .3);
     border-left: 4px solid var(--irg-orange);
     border-radius: 10px;
