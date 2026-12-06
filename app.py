@@ -1,6 +1,11 @@
 import streamlit as st
 
-from calc import DataError, calculate, load_tech_info
+import inspect
+
+from calc import (
+    DataError, budget_verdicts, calculate, load_tech_info, offers_for_items, package_offers, stage_comparison,
+)
+from fmt import date_ru, esc, link, md_table, mln_range, money, money_range, num
 from llm import LLMError, explain, extract_params
 from screen5 import show_screen_5
 from style import apply_style, card
@@ -15,8 +20,8 @@ if "ver" not in st.session_state:
     st.session_state["ver"] = 0
 
 
-def mln(x):
-    return f"{x / 1_000_000:.1f}".replace(".", ",")
+def has(x):
+    return x is not None and x == x  # не None и не NaN
 
 
 # Шаг 1. Запрос словами (функция 1: ИИ извлекает параметры)
@@ -115,33 +120,60 @@ if "params" in st.session_state:
             st.stop()
 
         budget_tg = budget_v * 1_000_000
+        offers = package_offers(area_v, p["technologies"])
+        verdicts = budget_verdicts(budget_tg, totals, offers)  # единый расчёт для карточек, ИИ и PDF
+
         cols = st.columns(len(totals))
         for col, (_, t) in zip(cols, totals.iterrows()):
+            vd = verdicts["по_технологиям"][t["технология"]]
+            smeta, turnkey = vd["смета"]["статус"], vd["под_ключ"]["статус"]
             with col:
                 st.markdown(f"**{t['технология']}**")
-                st.metric("Смета «от — до», млн ₸", f"{mln(t['от, ₸'])} — {mln(t['до, ₸'])}")
-                if budget_tg < t["от, ₸"]:
+                st.metric("Смета «от — до»", mln_range(t["от, ₸"], t["до, ₸"]))
+                if smeta == "не_хватает":
                     st.error("Не укладывается в бюджет даже по учтённым позициям")
-                elif t["пакет от, ₸"] and budget_tg < t["пакет от, ₸"]:
-                    st.warning("Учтённая часть в бюджете, но цена «под ключ» выше")
+                elif smeta == "внутри_диапазона":
+                    st.warning("Бюджет внутри диапазона сметы")
+                elif turnkey == "не_хватает":
+                    st.warning("Смета укладывается, но предложения «под ключ» дороже бюджета")
+                elif turnkey == "частично":
+                    st.warning("Смета укладывается, на часть предложений «под ключ» не хватит")
                 else:
                     st.success("Укладывается в бюджет")
-                if t["пакет от, ₸"]:
-                    if t["пакет до, ₸"] > t["пакет от, ₸"]:
-                        pack = f"{mln(t['пакет от, ₸'])} — {mln(t['пакет до, ₸'])}"
-                    else:
-                        pack = mln(t["пакет от, ₸"])
-                    st.caption(f"Дом «под ключ» у подрядчиков: {pack} млн ₸")
+                items = vd["под_ключ"]["предложения"]
+                if items:
+                    st.caption(
+                        "Дом «под ключ» у подрядчиков: "
+                        + mln_range(min(i["итого"] for i in items), max(i["итого"] for i in items))
+                    )
                 st.caption(
                     f"Позиций: {t['позиций']}. Полная цена: {t['с ценой']}, "
                     f"частичная ставка: {t['частично']}, без цены: {t['без цены']}."
                 )
 
+        st.info(verdicts["общий_вывод"])
+
         st.caption(
-            f"Оценка ориентировочная, цены на {price_date}. Часть позиций оценена по частичным ставкам, "
+            f"Оценка ориентировочная, цены на {date_ru(price_date)}. Часть позиций оценена по частичным ставкам, "
             "поэтому реальная стоимость может быть выше. Количества для учебной ведомости (дом 100 м²) "
             "пересчитаны на ваши параметры по допущениям."
         )
+
+        st.markdown("**Сравнение по этапам**")
+        st.dataframe(stage_comparison(table), hide_index=True)
+
+        if len(offers):
+            st.markdown("**Предложения подрядчиков «под ключ»** (отдельно от сметы, с ней не суммируются)")
+            rows = []
+            for tech in totals["технология"]:
+                for i in verdicts["по_технологиям"][tech]["под_ключ"]["предложения"]:
+                    diff = (f"запас {money(i['разница'])}" if i["разница"] >= 0
+                            else f"не хватает {money(-i['разница'])}")
+                    rows.append([
+                        esc(tech), esc(i["поставщик"]), ("от " if i["от"] else "") + money(i["итого"]),
+                        diff, link("Страница подрядчика", i["источник"]),
+                    ])
+            st.markdown(md_table(["Технология", "Подрядчик", "Цена для вашего дома", "Разница с бюджетом", "Источник"], rows))
 
         # Шаг 4. Объяснение и план от ИИ
         st.subheader("4. Рекомендация и план действий")
@@ -155,7 +187,7 @@ if "params" in st.session_state:
                         "area": area_v, "floors": int(floors_v), "city": city_v.strip(),
                         "budget_tg": budget_tg, "wishes": wishes_v, "deadline": p["deadline"],
                     }
-                    text = explain(explain_params, totals, table, load_tech_info(p["technologies"]), price_date)
+                    text = explain(explain_params, totals, table, load_tech_info(p["technologies"]), price_date, verdicts)
                     st.session_state["explain_key"] = key
                     st.session_state["explain_text"] = text
                 except LLMError as e:
@@ -173,25 +205,41 @@ if "params" in st.session_state:
         for _, t in totals.iterrows():
             tech = t["технология"]
             sub = table[table["технология"] == tech]
+            offs = offers_for_items(sub["item_id"].unique(), tech)
             with st.expander(f"Смета по этапам: {tech}"):
-                stages = (
-                    sub.groupby("этап", sort=False)[["от, ₸", "до, ₸"]].sum().round(0).reset_index()
-                )
-                st.dataframe(stages, hide_index=True)
+                stage_rows = [
+                    {"Этап": stage[:1].upper() + stage[1:], "Стоимость": money_range(g["от, ₸"].sum(), g["до, ₸"].sum())}
+                    for stage, g in sub.groupby("этап", sort=False)
+                ]
+                stage_rows.append({"Этап": "Итого по учтённым позициям", "Стоимость": money_range(sub["от, ₸"].sum(), sub["до, ₸"].sum())})
+                st.dataframe(stage_rows, hide_index=True)
+
                 st.markdown("**Позиции, поставщики и источники цен**")
-                detail = sub[
-                    ["этап", "позиция", "кол-во", "ед.", "цена от", "цена до", "от, ₸", "до, ₸", "статус", "поставщик", "источник"]
-                ].copy()
-                for c in ("цена от", "цена до", "от, ₸", "до, ₸"):
-                    detail[c] = detail[c].round(0)
-                st.dataframe(detail, hide_index=True)
+                rows = []
+                for _, r in sub.iterrows():
+                    price = money_range(r["цена от"], r["цена до"]) if has(r["цена от"]) and has(r["цена до"]) else "—"
+                    sources = " · ".join(
+                        f"{esc(o['поставщик'])} ({money(o['цена'])}): {link(o['название'], o['ссылка'])}"
+                        for o in offs.get(r["item_id"], [])
+                    ) or "—"
+                    rows.append([
+                        esc(r["этап"][:1].upper() + r["этап"][1:]), esc(r["позиция"]), num(r["кол-во"]), esc(r["ед."]),
+                        price, money_range(r["от, ₸"], r["до, ₸"]), esc(r["статус"]), sources,
+                    ])
+                st.markdown(md_table(
+                    ["Этап", "Позиция", "Кол-во", "Ед.", "Цена за ед.", "Стоимость", "Статус", "Поставщики и ссылки"], rows
+                ))
 
         # Шаг 5. Результат и PDF (экран 5)
         if st.session_state.get("explain_key") == key:
-            show_screen_5(
+            screen_args = (
                 {
                     "area": area_v, "floors": int(floors_v), "city": city_v.strip(),
                     "budget_tg": budget_tg, "wishes": wishes_v, "deadline": p["deadline"],
                 },
                 totals, table, st.session_state["explain_text"], price_date,
             )
+            if "verdicts" in inspect.signature(show_screen_5).parameters:
+                show_screen_5(*screen_args, verdicts=verdicts)  # PDF использует те же выводы по бюджету
+            else:
+                show_screen_5(*screen_args)
