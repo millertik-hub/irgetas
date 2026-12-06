@@ -392,7 +392,11 @@ def stage_comparison(table: pd.DataFrame) -> pd.DataFrame:
     """Одна таблица: строки — этапы, столбцы — технологии (диапазон или одна сумма)."""
     from fmt import money_range
     techs = list(dict.fromkeys(table["технология"]))
-    stages = list(dict.fromkeys(table["этап"]))
+    order = ["изыскания и подготовка", "земляные работы", "фундамент", "стены и перегородки",
+             "перекрытия и полы", "кровля", "окна и двери", "фасад", "инженерные сети",
+             "внутренняя отделка", "наружные работы", "логистика и завершение"]
+    found = list(dict.fromkeys(table["этап"]))
+    stages = [s for s in order if s in found] + [s for s in found if s not in order]
     rows = []
     for stage in stages:
         row = {"Этап": stage[:1].upper() + stage[1:]}
