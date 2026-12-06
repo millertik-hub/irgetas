@@ -13,6 +13,18 @@ from style import apply_style, card
 st.set_page_config(page_title="IRGETAS", page_icon="🏠", layout="centered")
 apply_style()
 
+# широкие Markdown-таблицы (смета со ссылками) прокручиваются по горизонтали, а не обрезаются
+st.markdown(
+    """
+    <style>
+    [data-testid="stMarkdownContainer"] table, .stMarkdown table {
+        display: block; max-width: 100%; overflow-x: auto; font-size: 0.85rem;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 st.title("🏠 IRGETAS")
 st.caption("ИИ-помощник частного застройщика: технология, смета и план действий. Алматы, дома 80–200 м²")
 
