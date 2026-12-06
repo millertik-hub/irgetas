@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from fmt import money
+
 DATA_DIR = Path(__file__).parent / "data"
 
 # --- допущения геометрии (можно править) ---
@@ -281,4 +283,153 @@ def load_tech_info(technologies=None) -> list:
         if technologies and row["technology"] not in technologies:
             continue
         out.append({f: _fix_text(row[f]) for f in _TECH_FIELDS if f in df.columns and str(row[f]).strip()})
+    return out
+
+
+# ---------- предложения «под ключ», бюджет, сравнение по этапам, ссылки ----------
+def package_offers(area: float, technologies=None) -> pd.DataFrame:
+    """Предложения подрядчиков «дом под ключ»: цена за м² и итог для площади пользователя."""
+    prices, _ = load_data()
+    pk = prices[(prices["offer_status"] == "package_only") & prices["price"].notna()]
+    rows, seen = [], set()
+    for _, r in pk.iterrows():
+        for tech in r["applicable_technology"].split("|"):
+            if tech not in TECHS or (technologies and tech not in technologies):
+                continue
+            if (tech, r["supplier"]) in seen:
+                continue
+            seen.add((tech, r["supplier"]))
+            rows.append({
+                "технология": tech,
+                "поставщик": r["supplier"],
+                "цена за м²": r["price"],
+                "итого": r["price"] * float(area),
+                "от": str(r.get("rate_type", "")).strip().lower() == "от",
+                "источник": r["source_url"],
+            })
+    return pd.DataFrame(rows, columns=["технология", "поставщик", "цена за м²", "итого", "от", "источник"])
+
+
+def _offer_text(o: dict) -> str:
+    prefix = "от " if o["от"] else ""
+    if o["разница"] >= 0:
+        return f"{o['поставщик']}: {prefix}{money(o['итого'])} — хватает, запас {money(o['разница'])}"
+    return f"{o['поставщик']}: {prefix}{money(o['итого'])} — не хватает {money(-o['разница'])}"
+
+
+def budget_verdicts(budget_tg: float, totals: pd.DataFrame, offers: pd.DataFrame) -> dict:
+    """Единый расчёт «хватает ли бюджета»: для карточек, рекомендации ИИ и PDF.
+
+    Возвращает {"по_технологиям": {технология: {"смета": {...}, "под_ключ": {...}}}, "общий_вывод": str}.
+    """
+    budget_tg = float(budget_tg)
+    per_tech = {}
+    for _, t in totals.iterrows():
+        tech, lo, hi = t["технология"], float(t["от, ₸"]), float(t["до, ₸"])
+        if budget_tg < lo:
+            sm = {"статус": "не_хватает", "разница": budget_tg - lo,
+                  "текст": f"даже учтённая часть не укладывается: до нижней границы сметы ({money(lo)}) не хватает {money(lo - budget_tg)}"}
+        elif budget_tg <= hi:
+            sm = {"статус": "внутри_диапазона", "разница": 0.0,
+                  "текст": f"бюджет внутри диапазона сметы ({money(lo)} — {money(hi)}): граница пересекает бюджет"}
+        else:
+            sm = {"статус": "хватает", "разница": budget_tg - hi,
+                  "текст": f"по учтённым позициям укладывается: запас до верхней границы сметы ({money(hi)}) составляет {money(budget_tg - hi)}"}
+
+        items = []
+        for _, o in offers[offers["технология"] == tech].iterrows():
+            d = {"поставщик": o["поставщик"], "итого": float(o["итого"]), "от": bool(o["от"]),
+                 "источник": o["источник"], "разница": budget_tg - float(o["итого"])}
+            d["текст"] = _offer_text(d)
+            items.append(d)
+        n_ok = sum(1 for i in items if i["разница"] >= 0)
+        if not items:
+            pk = {"статус": "нет_предложений", "текст": "предложений «под ключ» в базе нет"}
+        else:
+            status = "хватает" if n_ok == len(items) else ("не_хватает" if n_ok == 0 else "частично")
+            pk = {"статус": status, "текст": "; ".join(i["текст"] for i in items)}
+        pk["предложения"] = items
+        per_tech[tech] = {"смета": sm, "под_ключ": pk}
+
+    # общий вывод
+    ok = [t for t, v in per_tech.items() if v["смета"]["статус"] == "хватает"]
+    inside = [t for t, v in per_tech.items() if v["смета"]["статус"] == "внутри_диапазона"]
+    bad = [t for t, v in per_tech.items() if v["смета"]["статус"] == "не_хватает"]
+    if len(ok) == len(per_tech):
+        part1 = "По учтённым позициям все технологии укладываются в бюджет."
+    else:
+        bits = []
+        if ok:
+            bits.append("укладываются: " + ", ".join(ok))
+        if inside:
+            bits.append("бюджет внутри диапазона сметы: " + ", ".join(inside))
+        if bad:
+            bits.append("не укладываются: " + ", ".join(bad))
+        part1 = "По учтённым позициям " + "; ".join(bits) + "."
+
+    all_offers = [(t, i) for t, v in per_tech.items() for i in v["под_ключ"]["предложения"]]
+    part2 = ""
+    if all_offers:
+        affordable = [(t, i) for t, i in all_offers if i["разница"] >= 0]
+        beyond = [(t, i) for t, i in all_offers if i["разница"] < 0]
+        def label(t, i):
+            return f"{t}, {i['поставщик']}: {'от ' if i['от'] else ''}{money(i['итого'])}"
+        if not affordable:
+            t, i = min(beyond, key=lambda x: x[1]["итого"])
+            part2 = (f"Все показанные предложения «под ключ» дороже бюджета ({money(budget_tg)}). "
+                     f"Ближайшее: {label(t, i)}. До этой цены не хватает {money(-i['разница'])}.")
+        elif not beyond:
+            part2 = "Бюджета хватает на все показанные предложения «под ключ»."
+        else:
+            t1, i1 = min(affordable, key=lambda x: x[1]["итого"])
+            t2, i2 = min(beyond, key=lambda x: x[1]["итого"])
+            part2 = (f"Бюджета хватает на {len(affordable)} из {len(all_offers)} показанных предложений «под ключ». "
+                     f"Самое дешёвое: {label(t1, i1)}. Ближайшее, на которое не хватает: {label(t2, i2)}, не хватает {money(-i2['разница'])}.")
+    return {"по_технологиям": per_tech, "общий_вывод": (part1 + " " + part2).strip()}
+
+
+def stage_comparison(table: pd.DataFrame) -> pd.DataFrame:
+    """Одна таблица: строки — этапы, столбцы — технологии (диапазон или одна сумма)."""
+    from fmt import money_range
+    techs = list(dict.fromkeys(table["технология"]))
+    stages = list(dict.fromkeys(table["этап"]))
+    rows = []
+    for stage in stages:
+        row = {"Этап": stage[:1].upper() + stage[1:]}
+        for tech in techs:
+            sub = table[(table["технология"] == tech) & (table["этап"] == stage)]
+            row[tech] = money_range(sub["от, ₸"].sum(), sub["до, ₸"].sum()) if not sub.empty else "—"
+        rows.append(row)
+    total = {"Этап": "Итого по учтённым позициям"}
+    for tech in techs:
+        sub = table[table["технология"] == tech]
+        total[tech] = money_range(sub["от, ₸"].sum(), sub["до, ₸"].sum())
+    rows.append(total)
+    return pd.DataFrame(rows)
+
+
+def _link_label(cost_type: str, name: str) -> str:
+    if "монтаж" in name.lower():
+        return "Стоимость монтажа"
+    return {"материал": "Карточка товара", "работа": "Стоимость работ", "услуга": "Стоимость услуги",
+            "техника": "Стоимость аренды"}.get(cost_type, "Прайс поставщика")
+
+
+def offers_for_items(item_ids, tech: str) -> dict:
+    """Для каждой позиции: список предложений поставщиков с названием ссылки."""
+    prices, _ = load_data()
+    sub = prices[
+        prices["item_id"].isin(set(item_ids))
+        & prices["price"].notna()
+        & (prices["offer_status"] != "package_only")
+        & prices["applicable_technology"].map(lambda v: "Все" in v.split("|") or tech in v.split("|"))
+    ]
+    out = {}
+    for _, r in sub.iterrows():
+        out.setdefault(r["item_id"], []).append({
+            "поставщик": r["supplier"],
+            "цена": r["price"],
+            "ссылка": r["source_url"],
+            "название": _link_label(str(r.get("cost_type", "")), str(r["name"])),
+        })
     return out
