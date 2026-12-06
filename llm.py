@@ -232,7 +232,7 @@ def _budget_status(budget, lo, hi, pack_lo, pack_hi) -> dict:
     return result
 
 
-def build_explain_payload(params: dict, totals, table, tech_info: list, price_date: str) -> dict:
+def build_explain_payload(params: dict, totals, table, tech_info: list, price_date: str, verdicts=None) -> dict:
     """Собирает данные для модели: параметры дома, расчёт программы, характеристики технологий."""
     budget = float(params["budget_tg"])
     results = []
@@ -255,6 +255,9 @@ def build_explain_payload(params: dict, totals, table, tech_info: list, price_da
             "позиций_без_цены": int(t["без цены"]),
             "сравнение_с_бюджетом": _budget_status(budget, t["от, ₸"], t["до, ₸"], pack_lo, pack_hi),
         }
+        if verdicts:  # единый расчёт из calc.budget_verdicts: те же выводы, что в карточках и PDF
+            vt = verdicts["по_технологиям"][t["технология"]]
+            item["сравнение_с_бюджетом"] = {"смета": vt["смета"]["текст"], "под_ключ": vt["под_ключ"]["текст"]}
         if pack_lo:
             if pack_hi and round(pack_hi) != round(pack_lo):
                 item["дом_под_ключ_у_подрядчиков"] = f"от {_tg(pack_lo)} до {_tg(pack_hi)}"
@@ -272,6 +275,7 @@ def build_explain_payload(params: dict, totals, table, tech_info: list, price_da
             "желаемый_срок": params.get("deadline") or "не указан",
         },
         "дата_цен": price_date,
+        **({"общий_вывод_по_бюджету": verdicts["общий_вывод"]} if verdicts else {}),
         "результаты_расчёта": results,
         "оговорки_к_расчёту": [
             "Смета предварительная и неполная: у части позиций в базе только частичная ставка "
@@ -286,10 +290,10 @@ def build_explain_payload(params: dict, totals, table, tech_info: list, price_da
     }
 
 
-def explain(params: dict, totals, table, tech_info: list, price_date: str) -> str:
+def explain(params: dict, totals, table, tech_info: list, price_date: str, verdicts=None) -> str:
     """Объяснение выбора технологии и план действий от модели (prompts/explain.txt)."""
     system_prompt = _load_prompt("explain.txt")
-    payload = build_explain_payload(params, totals, table, tech_info, price_date)
+    payload = build_explain_payload(params, totals, table, tech_info, price_date, verdicts)
     contents = "Данные для анализа (JSON):\n" + json.dumps(payload, ensure_ascii=False, indent=1)
     return _explain_cached(system_prompt, contents)
 
