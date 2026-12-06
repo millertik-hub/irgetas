@@ -25,7 +25,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.title("🏠 IRGETAS")
+st.title("IRGETAS")
 st.caption("ИИ-помощник частного застройщика: технология, смета и план действий. Алматы, дома 80–200 м²")
 
 if "ver" not in st.session_state:
