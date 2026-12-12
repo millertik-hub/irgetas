@@ -9,9 +9,11 @@ from fmt import date_ru, esc, link, md_table, mln_range, money, money_range, num
 from llm import LLMError, explain, extract_params
 from screen5 import show_screen_5
 from style import apply_style, card
+from usage_panel import render_usage_panel
 
 st.set_page_config(page_title="IRGETAS", page_icon="🏠", layout="centered")
 apply_style()
+render_usage_panel()
 
 # широкие Markdown-таблицы (смета со ссылками) прокручиваются по горизонтали, а не обрезаются
 st.markdown(
