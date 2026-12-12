@@ -8,6 +8,9 @@ import streamlit as st
 from google import genai
 from google.genai import types
 
+from fmt import date_ru
+from usage_panel import add_usage, debug_enabled, new_usage, record_usage, reset_usage, usage_from_response
+
 MODEL = "gemini-3.5-flash-lite"
 # если у основной модели закончился лимит или она недоступна, пробуем запасные
 # (у каждой модели свой лимит запросов)
@@ -59,11 +62,11 @@ def _client(timeout_ms: int):
 
 
 def _generate(client, contents, config):
-    """Запрос к модели с переходом на запасные модели при сбое."""
+    """Запрос к модели с переходом на запасные. Возвращает (ответ, имя модели, которая ответила)."""
     last = None
     for model in MODELS:
         try:
-            return client.models.generate_content(model=model, contents=contents, config=config)
+            return client.models.generate_content(model=model, contents=contents, config=config), model
         except Exception as e:
             last = e
             if getattr(e, "code", None) in (401, 403):  # ключ не принят: другая модель не поможет
@@ -161,11 +164,23 @@ def _normalize(data: dict) -> dict:
 
 def extract_params(text: str) -> dict:
     """Параметры дома из текста. Одинаковые описания не отправляются в ИИ повторно."""
-    return _extract_cached(text.strip())
+    text = text.strip()
+    if debug_enabled():  # режим замера токенов: настоящий запрос без кэша
+        reset_usage()  # извлечение начинает новый отчёт: счётчик с нуля
+        acc = new_usage()
+        try:
+            return _extract_call(text, acc)
+        finally:
+            record_usage("extract", acc)
+    return _extract_cached(text)
 
 
 @st.cache_data(show_spinner=False, ttl=3600, max_entries=200)
 def _extract_cached(text: str) -> dict:
+    return _extract_call(text, None)
+
+
+def _extract_call(text: str, acc) -> dict:
     """Отправляет описание дома модели и возвращает словарь параметров.
 
     Ключи: area, floors, city, budget_kzt, wishes (null -> None).
@@ -181,7 +196,9 @@ def _extract_cached(text: str) -> dict:
     last_problem = "сбой"
     for _ in range(2):  # одна попытка + один повтор
         try:
-            response = _generate(client, text, config)
+            response, model = _generate(client, text, config)
+            if acc is not None:
+                add_usage(acc, usage_from_response(response, model))
             raw = response.text or ""
         except Exception as e:
             last_problem = _problem(e)
@@ -274,7 +291,7 @@ def build_explain_payload(params: dict, totals, table, tech_info: list, price_da
             "пожелания": params.get("wishes") or "не указаны",
             "желаемый_срок": params.get("deadline") or "не указан",
         },
-        "дата_цен": price_date,
+        "дата_цен": date_ru(price_date),
         **({"общий_вывод_по_бюджету": verdicts["общий_вывод"]} if verdicts else {}),
         "результаты_расчёта": results,
         "оговорки_к_расчёту": [
@@ -295,17 +312,29 @@ def explain(params: dict, totals, table, tech_info: list, price_date: str, verdi
     system_prompt = _load_prompt("explain.txt")
     payload = build_explain_payload(params, totals, table, tech_info, price_date, verdicts)
     contents = "Данные для анализа (JSON):\n" + json.dumps(payload, ensure_ascii=False, indent=1)
+    if debug_enabled():  # режим замера токенов: настоящий запрос без кэша
+        acc = new_usage()
+        try:
+            return _explain_call(system_prompt, contents, acc)
+        finally:
+            record_usage("explain", acc)
     return _explain_cached(system_prompt, contents)
 
 
 @st.cache_data(show_spinner=False, ttl=3600, max_entries=100)
 def _explain_cached(system_prompt: str, contents: str) -> str:
+    return _explain_call(system_prompt, contents, None)
+
+
+def _explain_call(system_prompt: str, contents: str, acc) -> str:
     client = _client(60_000)
     config = types.GenerateContentConfig(system_instruction=system_prompt)
     last_problem = "пустой ответ"
     for _ in range(2):  # одна попытка + один повтор
         try:
-            response = _generate(client, contents, config)
+            response, model = _generate(client, contents, config)
+            if acc is not None:
+                add_usage(acc, usage_from_response(response, model))
             text = (response.text or "").strip()
             if text:
                 return text
